@@ -1,0 +1,5 @@
+.env
+*.pem
+*.key
+*root-token*
+.DS_Store

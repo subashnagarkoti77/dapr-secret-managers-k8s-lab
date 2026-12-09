@@ -1,0 +1,66 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: simple-agent-code
+  namespace: default
+data:
+  agent.py: |
+    import os
+    import time
+    from dapr.clients import DaprClient
+
+    def mask(val: str) -> str:
+        return f"{val[:4]}***{val[-4:]}" if len(val) > 8 else "****"
+
+    class MockLLMClient:
+        def __init__(self, api_key: str):
+            self._api_key = api_key
+
+        def plan(self, prompt: str) -> str:
+            print(f"[LLMClient] Authenticated in memory with key: {mask(self._api_key)}")
+            return f"Plan for '{prompt}': Call WeatherTool"
+
+    class WeatherTool:
+        def __init__(self, api_key: str):
+            self._api_key = api_key
+
+        def run(self, city: str) -> str:
+            print(f"[WeatherTool] Calling API using injected key: {mask(self._api_key)}")
+            return f"Weather in {city}: 22°C, Clear"
+
+    class SimpleAgent:
+        def __init__(self, llm: MockLLMClient, tool: WeatherTool):
+            self.llm = llm
+            self.tool = tool
+
+        def execute(self, task: str):
+            print(f"\n[Agent] Starting task: {task}")
+            plan = self.llm.plan(task)
+            print(f"[Agent] {plan}")
+            result = self.tool.run("Kathmandu")
+            print(f"[Agent] Final Result: {result}\n")
+
+    def load_secrets_from_dapr() -> dict:
+        print("[Runtime] Checking os.environ for LLM_API_KEY:", os.getenv("LLM_API_KEY"))
+        print("[Runtime] Fetching secrets from HashiCorp Vault via Dapr sidecar...")
+        with DaprClient() as client:
+            resp = client.get_secret(
+                store_name="vault-secret-store",
+                key="agent-secrets"
+            )
+            return resp.secret
+
+    if __name__ == "__main__":
+        time.sleep(5)  # Allow Dapr sidecar to finish initializing
+        secrets = load_secrets_from_dapr()
+
+        # Secure In-Memory Injection: pass Vault secrets directly to runtime objects
+        llm = MockLLMClient(api_key=secrets["llm_api_key"])
+        weather_tool = WeatherTool(api_key=secrets["tool_api_key"])
+        agent = SimpleAgent(llm=llm, tool=weather_tool)
+
+        agent.execute("Check weather for the upcoming field trip")
+
+        # Keep container alive so you can inspect logs
+        while True:
+            time.sleep(60)

@@ -1,0 +1,47 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: vault-configure
+  namespace: vault
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+      - name: vault-config
+        image: hashicorp/vault:latest
+        env:
+        - name: VAULT_ADDR
+          value: "http://vault.vault.svc.cluster.local:8200"
+        - name: VAULT_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: vault-root-token
+              key: token
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          set -e
+          vault secrets enable -path=secret kv-v2 || true
+          vault kv put secret/db-credentials username=prod-admin password=prod-vault-pass
+          vault kv put secret/agent-secrets llm_api_key="sk-demo-vault-llm-key-9876" tool_api_key="wthr-vault-tool-key-1234"
+
+          vault auth enable kubernetes || true
+          vault write auth/kubernetes/config \
+            kubernetes_host="https://${KUBERNETES_PORT_443_TCP_ADDR}:443"
+
+          vault policy write dapr-app-policy - <<POLICY
+          path "secret/data/db-credentials" {
+            capabilities = ["read"]
+          }
+          path "secret/data/agent-secrets" {
+            capabilities = ["read"]
+          }
+          POLICY
+
+          vault write auth/kubernetes/role/dapr-app-role \
+            bound_service_account_names=dapr-app-sa \
+            bound_service_account_namespaces=default \
+            policies=dapr-app-policy \
+            ttl=1h

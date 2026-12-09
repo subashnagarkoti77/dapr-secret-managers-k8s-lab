@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dapr-test-app
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dapr-test-app
+  template:
+    metadata:
+      labels:
+        app: dapr-test-app
+      annotations:
+        dapr.io/enabled: "true"
+        dapr.io/app-id: "dapr-test-app"
+    spec:
+      containers:
+      - name: app
+        image: curlimages/curl:latest
+        command: ["sleep", "3600"]
